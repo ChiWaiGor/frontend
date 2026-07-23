@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -21,7 +22,6 @@ import {
 } from '@/components/ui/table';
 import { ApiRequestError, getFieldErrors } from '@/lib/api/errors';
 import { useMe, useRevokeAllSessions, useRevokeSession, useSessions } from '@/lib/query/hooks';
-import { fetchJson } from '@/lib/query/utils';
 import { useSession } from '@/lib/rbac/session-context';
 import { changePasswordSchema } from '@/lib/validation/auth';
 import type { z } from 'zod';
@@ -29,9 +29,13 @@ import type { z } from 'zod';
 type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 
 export default function ProfilePage() {
+  const router = useRouter();
   const session = useSession();
   const { data: me, refetch: refetchMe } = useMe();
-  const { data: sessionsData, isLoading: sessionsLoading } = useSessions();
+  const profile = me ?? session;
+  const emailVerified = Boolean(profile?.emailVerified);
+
+  const { data: sessionsData, isLoading: sessionsLoading } = useSessions(emailVerified);
   const revokeSession = useRevokeSession();
   const revokeAll = useRevokeAllSessions();
   const [submitting, setSubmitting] = useState(false);
@@ -47,15 +51,24 @@ export default function ProfilePage() {
   async function onChangePassword(values: ChangePasswordValues) {
     setSubmitting(true);
     try {
-      await fetchJson('/api/proxy/auth/change-password', {
+      const response = await fetch('/api/auth/change-password', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           currentPassword: values.currentPassword,
           newPassword: values.newPassword,
         }),
       });
-      toast.success('Password updated');
+
+      if (!response.ok) {
+        const body = await response.json();
+        throw new ApiRequestError({ statusCode: response.status, ...body });
+      }
+
+      toast.success('Password updated. Sign in with your new password.');
       reset();
+      router.push('/login');
+      router.refresh();
     } catch (error) {
       if (error instanceof ApiRequestError) {
         const fieldErrors = getFieldErrors(error);
@@ -68,8 +81,6 @@ export default function ProfilePage() {
       setSubmitting(false);
     }
   }
-
-  const profile = me ?? session;
 
   return (
     <div className="space-y-6">
@@ -102,49 +113,61 @@ export default function ProfilePage() {
           <CardTitle>Change password</CardTitle>
         </CardHeader>
         <CardContent>
-          <form className="grid max-w-md gap-4" onSubmit={handleSubmit(onChangePassword)}>
-            <div className="space-y-2">
-              <Label htmlFor="currentPassword">Current password</Label>
-              <Input id="currentPassword" type="password" {...register('currentPassword')} />
-              {errors.currentPassword ? (
-                <p className="text-sm text-destructive">{errors.currentPassword.message}</p>
-              ) : null}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="newPassword">New password</Label>
-              <Input id="newPassword" type="password" {...register('newPassword')} />
-              {errors.newPassword ? (
-                <p className="text-sm text-destructive">{errors.newPassword.message}</p>
-              ) : null}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm new password</Label>
-              <Input id="confirmPassword" type="password" {...register('confirmPassword')} />
-              {errors.confirmPassword ? (
-                <p className="text-sm text-destructive">{errors.confirmPassword.message}</p>
-              ) : null}
-            </div>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? 'Updating…' : 'Update password'}
-            </Button>
-          </form>
+          {!emailVerified ? (
+            <p className="text-sm text-muted-foreground">
+              Verify your email before changing your password.
+            </p>
+          ) : (
+            <form className="grid max-w-md gap-4" onSubmit={handleSubmit(onChangePassword)}>
+              <div className="space-y-2">
+                <Label htmlFor="currentPassword">Current password</Label>
+                <Input id="currentPassword" type="password" {...register('currentPassword')} />
+                {errors.currentPassword ? (
+                  <p className="text-sm text-destructive">{errors.currentPassword.message}</p>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="newPassword">New password</Label>
+                <Input id="newPassword" type="password" {...register('newPassword')} />
+                {errors.newPassword ? (
+                  <p className="text-sm text-destructive">{errors.newPassword.message}</p>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="confirmPassword">Confirm new password</Label>
+                <Input id="confirmPassword" type="password" {...register('confirmPassword')} />
+                {errors.confirmPassword ? (
+                  <p className="text-sm text-destructive">{errors.confirmPassword.message}</p>
+                ) : null}
+              </div>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? 'Updating…' : 'Update password'}
+              </Button>
+            </form>
+          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Active sessions</CardTitle>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => revokeAll.mutate(true)}
-            disabled={revokeAll.isPending}
-          >
-            Revoke other sessions
-          </Button>
+          {emailVerified ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => revokeAll.mutate(true)}
+              disabled={revokeAll.isPending}
+            >
+              Revoke other sessions
+            </Button>
+          ) : null}
         </CardHeader>
         <CardContent>
-          {sessionsLoading ? (
+          {!emailVerified ? (
+            <p className="text-sm text-muted-foreground">
+              Verify your email to view and manage active sessions.
+            </p>
+          ) : sessionsLoading ? (
             <div className="space-y-2">
               {Array.from({ length: 3 }).map((_, index) => (
                 <Skeleton key={index} className="h-10 w-full" />

@@ -63,10 +63,11 @@ export function usePermissionsCatalog() {
   });
 }
 
-export function useSessions() {
+export function useSessions(enabled = true) {
   return useQuery({
     queryKey: queryKeys.sessions,
     queryFn: () => fetchJson<{ sessions: Session[] }>('/api/proxy/auth/sessions'),
+    enabled,
   });
 }
 

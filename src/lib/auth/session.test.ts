@@ -15,8 +15,62 @@ vi.mock('next/headers', () => ({
   }),
 }));
 
-import { refreshTokens, registerWithCredentials } from '@/lib/auth/session';
+import { refreshTokens, registerWithCredentials, changePasswordWithCredentials } from '@/lib/auth/session';
 import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from '@/lib/auth/constants';
+
+describe('changePasswordWithCredentials', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    cookieStore.clear();
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('clears auth cookies after a successful password change', async () => {
+    cookieStore.set(ACCESS_TOKEN_COOKIE, 'access');
+    cookieStore.set(REFRESH_TOKEN_COOKIE, 'refresh');
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(
+      changePasswordWithCredentials('Password1', 'Password2'),
+    ).resolves.toEqual({ success: true });
+    expect(cookieStore.has(ACCESS_TOKEN_COOKIE)).toBe(false);
+    expect(cookieStore.has(REFRESH_TOKEN_COOKIE)).toBe(false);
+  });
+
+  it('does not clear cookies when the backend rejects the change', async () => {
+    cookieStore.set(ACCESS_TOKEN_COOKIE, 'access');
+    cookieStore.set(REFRESH_TOKEN_COOKIE, 'refresh');
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          statusCode: 401,
+          code: 'UNAUTHORIZED',
+          message: 'Invalid current password',
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(changePasswordWithCredentials('wrong', 'Password2')).rejects.toMatchObject({
+      status: 401,
+      message: 'Invalid current password',
+    });
+    expect(cookieStore.get(ACCESS_TOKEN_COOKIE)).toBe('access');
+    expect(cookieStore.get(REFRESH_TOKEN_COOKIE)).toBe('refresh');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('registerWithCredentials', () => {
   const fetchMock = vi.fn();

@@ -9,6 +9,7 @@ import {
   getRefreshToken,
   setAuthCookies,
 } from '@/lib/auth/cookies';
+import { applySessionRefreshToken } from '@/lib/auth/session-refresh-token';
 
 type FetchInit = Omit<RequestInit, 'headers'> & {
   headers?: Record<string, string>;
@@ -230,10 +231,74 @@ export async function logoutSession(refreshToken?: string): Promise<void> {
   await clearAuthCookies();
 }
 
+export async function changePasswordWithCredentials(
+  currentPassword: string,
+  newPassword: string,
+): Promise<SuccessResponse> {
+  let accessToken = await getAccessToken();
+  if (!accessToken) {
+    const tokens = await refreshTokens();
+    accessToken = tokens?.accessToken;
+  }
+  if (!accessToken) {
+    throw new ApiRequestError({
+      statusCode: 401,
+      code: 'UNAUTHORIZED',
+      message: 'Unauthorized',
+      timestamp: new Date().toISOString(),
+      path: '/auth/change-password',
+    });
+  }
+
+  const body = JSON.stringify({ currentPassword, newPassword });
+  let { response, data } = await fetchBackend<SuccessResponse>(
+    '/auth/change-password',
+    { method: 'POST', body },
+    accessToken,
+  );
+
+  // Wrong current password is also 401 — don't treat it as an expired access token.
+  if (response.status === 401 && !(isApiErrorBody(data) && /password/i.test(data.message))) {
+    const tokens = await refreshTokens();
+    if (tokens) {
+      ({ response, data } = await fetchBackend<SuccessResponse>(
+        '/auth/change-password',
+        { method: 'POST', body },
+        tokens.accessToken,
+      ));
+    }
+  }
+
+  if (!response.ok || !data?.success) {
+    throw await throwBackendError(response, data);
+  }
+
+  // Backend revokes every refresh token and blacklists the access jti.
+  // Nest only clears its own cookies for web clients — clear ours explicitly.
+  await clearAuthCookies();
+  return data;
+}
+
 export async function proxyToBackend(path: string, request: Request): Promise<Response> {
   const url = new URL(request.url);
   const query = url.search;
-  const targetPath = `${path}${query}`;
+  let targetPath = `${path}${query}`;
+  let body: string | undefined;
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    body = await request.text();
+  }
+
+  const refreshToken = await getRefreshToken();
+  if (refreshToken) {
+    const rewritten = applySessionRefreshToken({
+      path: targetPath,
+      method: request.method,
+      body,
+      refreshToken,
+    });
+    targetPath = rewritten.path;
+    body = rewritten.body;
+  }
 
   const headers: Record<string, string> = {
     Accept: request.headers.get('accept') ?? 'application/json',
@@ -242,11 +307,8 @@ export async function proxyToBackend(path: string, request: Request): Promise<Re
   const contentType = request.headers.get('content-type');
   if (contentType) {
     headers['Content-Type'] = contentType;
-  }
-
-  let body: BodyInit | undefined;
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    body = await request.text();
+  } else if (body) {
+    headers['Content-Type'] = 'application/json';
   }
 
   const { response, data } = await apiRequest<unknown>(
