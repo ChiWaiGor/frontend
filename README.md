@@ -54,14 +54,21 @@ Browser → Next.js BFF (/api/auth/*, /api/proxy/*) → NestJS /api/v1/*
 
 ## Scripts
 
-| Script                     | Description                          |
-| -------------------------- | ------------------------------------ |
-| `npm run dev`              | Start dev server (port from `PORT`)  |
-| `npm run build`            | Production build (standalone output) |
-| `npm run lint`             | ESLint                               |
-| `npm run typecheck`        | TypeScript check                     |
-| `npm run test`             | Vitest unit tests                    |
-| `npm run openapi:generate` | Regenerate API types                 |
+| Script                     | Description                            |
+| -------------------------- | -------------------------------------- |
+| `npm run dev`              | Start dev server (port from `PORT`)    |
+| `npm run build`            | Production build (standalone output)   |
+| `npm run lint`             | ESLint                                 |
+| `npm run format`           | Prettier write                         |
+| `npm run format:check`     | Prettier check (also runs on pre-push) |
+| `npm run typecheck`        | TypeScript check                       |
+| `npm run test`             | Vitest unit tests                      |
+| `npm run openapi:generate` | Regenerate API types                   |
+
+Git hooks (via husky, installed by `npm install`):
+
+- **pre-commit** — runs Prettier on staged files via lint-staged
+- **pre-push** — runs `npm run format:check` (same check as CI)
 
 ## Docker
 
