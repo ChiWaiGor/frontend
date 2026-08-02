@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -44,6 +45,7 @@ import {
   useUpdateUser,
   useUsers,
 } from '@/lib/query/hooks';
+import { friendlyErrorMessage } from '@/lib/api/errors';
 import {
   createUserFormSchema,
   updateUserFormSchema,
@@ -61,7 +63,7 @@ export default function AdminUsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
 
   const query = useMemo(() => ({ page, limit: 10, search: search || undefined }), [page, search]);
-  const { data, isLoading, isError } = useUsers(query);
+  const { data, isLoading, isError, error, refetch, isFetching } = useUsers(query);
   const { data: roles } = useRoles();
   const createUser = useCreateUser();
   const deleteUser = useDeleteUser();
@@ -71,20 +73,32 @@ export default function AdminUsersPage() {
 
   const createForm = useForm<CreateUserFormInput>({
     resolver: zodResolver(createUserFormSchema),
-    defaultValues: { email: '', password: '', roleName: 'user' },
+    defaultValues: { email: '', password: '', roleNames: ['user'] },
   });
 
   const editForm = useForm<UpdateUserFormInput>({
     resolver: zodResolver(updateUserFormSchema),
-    defaultValues: { email: '', password: '', status: 'ACTIVE', roleName: 'user' },
+    defaultValues: { email: '', password: '', status: 'ACTIVE', roleNames: ['user'] },
   });
 
-  const createRoleName = useWatch({ control: createForm.control, name: 'roleName' });
+  const createRoleNames = useWatch({ control: createForm.control, name: 'roleNames' }) ?? [];
   const editStatus = useWatch({ control: editForm.control, name: 'status' });
-  const editRoleName = useWatch({ control: editForm.control, name: 'roleName' });
+  const editRoleNames = useWatch({ control: editForm.control, name: 'roleNames' }) ?? [];
+
+  function toggleRoleName(
+    current: string[],
+    roleName: string,
+    checked: boolean,
+    setValue: (name: 'roleNames', value: string[], options?: { shouldValidate: boolean }) => void,
+  ) {
+    const next = checked
+      ? Array.from(new Set([...current, roleName]))
+      : current.filter((name) => name !== roleName);
+    setValue('roleNames', next, { shouldValidate: true });
+  }
 
   function openCreate() {
-    createForm.reset({ email: '', password: '', roleName: 'user' });
+    createForm.reset({ email: '', password: '', roleNames: ['user'] });
     setCreateOpen(true);
   }
 
@@ -93,7 +107,7 @@ export default function AdminUsersPage() {
       email: user.email,
       password: '',
       status: user.status,
-      roleName: user.roles[0] ?? 'user',
+      roleNames: user.roles.length > 0 ? [...user.roles] : ['user'],
     });
     setEditUser(user);
   }
@@ -103,7 +117,7 @@ export default function AdminUsersPage() {
       await createUser.mutateAsync({
         email: values.email,
         password: values.password,
-        roleNames: [values.roleName],
+        roleNames: values.roleNames,
       });
       setCreateOpen(false);
     } catch {
@@ -122,15 +136,21 @@ export default function AdminUsersPage() {
         await updateUser.mutateAsync(patch);
       }
 
-      const currentRole = editUser.roles[0] ?? null;
-      if (values.roleName !== currentRole) {
-        const newRole = roles?.find((role) => role.name === values.roleName);
-        const oldRole = currentRole ? roles?.find((role) => role.name === currentRole) : undefined;
-        if (newRole) {
-          await assignRole.mutateAsync({ userId: editUser.id, roleId: newRole.id });
+      const currentRoles = new Set(editUser.roles);
+      const selectedRoles = new Set(values.roleNames);
+      const toAssign = values.roleNames.filter((name) => !currentRoles.has(name));
+      const toUnassign = editUser.roles.filter((name) => !selectedRoles.has(name));
+
+      for (const roleName of toAssign) {
+        const role = roles?.find((r) => r.name === roleName);
+        if (role) {
+          await assignRole.mutateAsync({ userId: editUser.id, roleId: role.id });
         }
-        if (oldRole) {
-          await unassignRole.mutateAsync({ userId: editUser.id, roleId: oldRole.id });
+      }
+      for (const roleName of toUnassign) {
+        const role = roles?.find((r) => r.name === roleName);
+        if (role) {
+          await unassignRole.mutateAsync({ userId: editUser.id, roleId: role.id });
         }
       }
 
@@ -195,7 +215,14 @@ export default function AdminUsersPage() {
           ))}
         </div>
       ) : isError ? (
-        <p className="text-sm text-destructive">Failed to load users.</p>
+        <div className="space-y-2">
+          <p className="text-sm text-destructive">
+            {friendlyErrorMessage(error, 'Failed to load users.')}
+          </p>
+          <Button variant="outline" size="sm" disabled={isFetching} onClick={() => refetch()}>
+            {isFetching ? 'Retrying…' : 'Retry'}
+          </Button>
+        </div>
       ) : (
         <>
           <Table>
@@ -298,27 +325,35 @@ export default function AdminUsersPage() {
                 ) : null}
               </div>
               <div className="space-y-2">
-                <Label>Role</Label>
-                <Select
-                  value={createRoleName}
-                  onValueChange={(v) =>
-                    v && createForm.setValue('roleName', v, { shouldValidate: true })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(roles ?? []).map((role) => (
-                      <SelectItem key={role.id} value={role.name}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {createForm.formState.errors.roleName ? (
+                <Label>Roles</Label>
+                <div className="space-y-2 rounded-md border p-3">
+                  {(roles ?? []).map((role) => {
+                    const checked = createRoleNames.includes(role.name);
+                    const id = `create-role-${role.id}`;
+                    return (
+                      <div key={role.id} className="flex items-center gap-2">
+                        <Checkbox
+                          id={id}
+                          checked={checked}
+                          onCheckedChange={(value) =>
+                            toggleRoleName(
+                              createRoleNames,
+                              role.name,
+                              value === true,
+                              createForm.setValue,
+                            )
+                          }
+                        />
+                        <Label htmlFor={id} className="font-normal">
+                          {role.name}
+                        </Label>
+                      </div>
+                    );
+                  })}
+                </div>
+                {createForm.formState.errors.roleNames ? (
                   <p className="text-sm text-destructive">
-                    {createForm.formState.errors.roleName.message}
+                    {createForm.formState.errors.roleNames.message}
                   </p>
                 ) : null}
               </div>
@@ -379,27 +414,35 @@ export default function AdminUsersPage() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Role</Label>
-                <Select
-                  value={editRoleName}
-                  onValueChange={(v) =>
-                    v && editForm.setValue('roleName', v, { shouldValidate: true })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(roles ?? []).map((role) => (
-                      <SelectItem key={role.id} value={role.name}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {editForm.formState.errors.roleName ? (
+                <Label>Roles</Label>
+                <div className="space-y-2 rounded-md border p-3">
+                  {(roles ?? []).map((role) => {
+                    const checked = editRoleNames.includes(role.name);
+                    const id = `edit-role-${role.id}`;
+                    return (
+                      <div key={role.id} className="flex items-center gap-2">
+                        <Checkbox
+                          id={id}
+                          checked={checked}
+                          onCheckedChange={(value) =>
+                            toggleRoleName(
+                              editRoleNames,
+                              role.name,
+                              value === true,
+                              editForm.setValue,
+                            )
+                          }
+                        />
+                        <Label htmlFor={id} className="font-normal">
+                          {role.name}
+                        </Label>
+                      </div>
+                    );
+                  })}
+                </div>
+                {editForm.formState.errors.roleNames ? (
                   <p className="text-sm text-destructive">
-                    {editForm.formState.errors.roleName.message}
+                    {editForm.formState.errors.roleNames.message}
                   </p>
                 ) : null}
               </div>

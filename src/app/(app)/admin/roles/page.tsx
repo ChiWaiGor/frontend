@@ -1,6 +1,6 @@
 'use client';
 
-import { useDeferredValue, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Plus, Pencil, Trash2, Link2, Unlink } from 'lucide-react';
@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { friendlyErrorMessage } from '@/lib/api/errors';
 import {
   useAttachPermission,
   useCreateRole,
@@ -42,6 +43,15 @@ import {
 } from '@/lib/query/hooks';
 import { createRoleSchema, type RoleFormInput } from '@/lib/validation/auth';
 import type { Role } from '@/lib/api/types';
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 export default function AdminRolesPage() {
   const { data: roles, isLoading } = useRoles();
@@ -62,12 +72,25 @@ export default function AdminRolesPage() {
   const [permissionToAttach, setPermissionToAttach] = useState('');
   const [assignForm, setAssignForm] = useState({ userId: '', roleId: '' });
   const [userSearch, setUserSearch] = useState('');
-  const deferredUserSearch = useDeferredValue(userSearch);
-  const { data: usersData, isFetching: usersFetching } = useUsers({
-    page: 1,
-    limit: 20,
-    search: deferredUserSearch || undefined,
-  });
+  const debouncedUserSearch = useDebouncedValue(userSearch, 350);
+  const {
+    data: usersData,
+    isFetching: usersFetching,
+    isError: usersError,
+    error: usersQueryError,
+  } = useUsers(
+    {
+      page: 1,
+      limit: 20,
+      search: debouncedUserSearch || undefined,
+    },
+    { enabled: Boolean(assignOpen) },
+  );
+  const selectedAssignUser = usersData?.data.find((user) => user.id === assignForm.userId);
+  const selectedUserHasRole = Boolean(
+    assignOpen && selectedAssignUser?.roles.includes(assignOpen.name),
+  );
+  const assignActionPending = assignRole.isPending || unassignRole.isPending;
 
   const createForm = useForm<RoleFormInput>({
     resolver: zodResolver(createRoleSchema),
@@ -341,7 +364,7 @@ export default function AdminRolesPage() {
       <Dialog open={Boolean(assignOpen)} onOpenChange={(open) => !open && setAssignOpen(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Assign role: {assignOpen?.name}</DialogTitle>
+            <DialogTitle>Role assignment: {assignOpen?.name}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4 py-2">
             <div className="space-y-2">
@@ -355,6 +378,9 @@ export default function AdminRolesPage() {
                   setAssignForm((form) => ({ ...form, userId: '' }));
                 }}
               />
+              <p className="text-xs text-muted-foreground">
+                Matches email addresses only (for example, admin@example.com).
+              </p>
             </div>
             <div className="space-y-2">
               <Label>User</Label>
@@ -362,17 +388,63 @@ export default function AdminRolesPage() {
                 value={assignForm.userId}
                 onValueChange={(v) => v && setAssignForm({ ...assignForm, userId: v })}
               >
-                <SelectTrigger>
-                  <SelectValue placeholder={usersFetching ? 'Loading…' : 'Select user'} />
+                <SelectTrigger className="w-full">
+                  <SelectValue
+                    placeholder={
+                      usersFetching
+                        ? 'Loading…'
+                        : usersError
+                          ? 'Failed to load users'
+                          : (usersData?.data.length ?? 0) === 0
+                            ? 'No users found'
+                            : 'Select user'
+                    }
+                  >
+                    {(value) => {
+                      if (!value) return null;
+                      const user =
+                        selectedAssignUser?.id === value
+                          ? selectedAssignUser
+                          : usersData?.data.find((entry) => entry.id === value);
+                      return user?.email ?? String(value);
+                    }}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {(usersData?.data ?? []).map((user) => (
-                    <SelectItem key={user.id} value={user.id}>
-                      {user.email}
-                    </SelectItem>
-                  ))}
+                  {(usersData?.data ?? []).map((user) => {
+                    const hasRole = Boolean(assignOpen && user.roles.includes(assignOpen.name));
+                    return (
+                      <SelectItem key={user.id} value={user.id} label={user.email}>
+                        <span className="flex w-full items-center justify-between gap-2">
+                          <span>{user.email}</span>
+                          <Badge variant={hasRole ? 'secondary' : 'outline'}>
+                            {hasRole ? 'Assigned' : 'Not assigned'}
+                          </Badge>
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
+              {usersError ? (
+                <p className="text-xs text-destructive">
+                  {friendlyErrorMessage(usersQueryError, 'Failed to load users.')}
+                </p>
+              ) : null}
+              {!usersError && !usersFetching && (usersData?.data.length ?? 0) === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {debouncedUserSearch
+                    ? `No users match “${debouncedUserSearch}”. Try a different email fragment.`
+                    : 'No users found.'}
+                </p>
+              ) : null}
+              {selectedAssignUser ? (
+                <p className="text-xs text-muted-foreground">
+                  {selectedUserHasRole
+                    ? `${selectedAssignUser.email} already has this role.`
+                    : `${selectedAssignUser.email} does not have this role.`}
+                </p>
+              ) : null}
               {usersData && usersData.meta.total > usersData.data.length ? (
                 <p className="text-xs text-muted-foreground">
                   Showing first {usersData.data.length} of {usersData.meta.total} matches. Refine
@@ -381,38 +453,39 @@ export default function AdminRolesPage() {
               ) : null}
             </div>
           </div>
-          <DialogFooter className="gap-2 sm:justify-between">
-            <Button
-              variant="outline"
-              disabled={unassignRole.isPending || !assignForm.userId}
-              onClick={() => {
-                if (!assignForm.userId || !assignForm.roleId) return;
-                unassignRole.mutate({ userId: assignForm.userId, roleId: assignForm.roleId });
-              }}
-            >
-              Unassign
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAssignOpen(null)}>
+              Cancel
             </Button>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setAssignOpen(null)}>
-                Cancel
-              </Button>
-              <Button
-                onClick={async () => {
-                  try {
+            <Button
+              variant={selectedUserHasRole ? 'outline' : 'default'}
+              disabled={!assignForm.userId || assignActionPending}
+              onClick={async () => {
+                if (!assignForm.userId || !assignForm.roleId) return;
+                try {
+                  if (selectedUserHasRole) {
+                    await unassignRole.mutateAsync({
+                      userId: assignForm.userId,
+                      roleId: assignForm.roleId,
+                    });
+                  } else {
                     await assignRole.mutateAsync({
                       userId: assignForm.userId,
                       roleId: assignForm.roleId,
                     });
-                    setAssignOpen(null);
-                  } catch {
-                    // handled by the mutation's onError toast; keep the dialog open
                   }
-                }}
-                disabled={assignRole.isPending || !assignForm.userId}
-              >
-                Assign
-              </Button>
-            </div>
+                  setAssignOpen(null);
+                } catch {
+                  // handled by the mutation's onError toast; keep the dialog open
+                }
+              }}
+            >
+              {assignActionPending
+                ? 'Saving…'
+                : selectedUserHasRole
+                  ? 'Remove role'
+                  : 'Assign role'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

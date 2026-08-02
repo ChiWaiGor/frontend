@@ -78,7 +78,7 @@ export const createRoleSchema = z.object({
 export const createUserFormSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
-  roleName: z.string().min(1, 'Role is required'),
+  roleNames: z.array(z.string()).min(1, 'Select at least one role'),
 });
 
 export const updateUserFormSchema = z.object({
@@ -86,7 +86,7 @@ export const updateUserFormSchema = z.object({
   // Empty means "keep the current password"
   password: z.union([z.literal(''), passwordSchema]),
   status: z.enum(['ACTIVE', 'INACTIVE', 'LOCKED']),
-  roleName: z.string().min(1, 'Role is required'),
+  roleNames: z.array(z.string()).min(1, 'Select at least one role'),
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;

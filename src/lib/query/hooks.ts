@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AuthMe,
   PaginatedUsers,
@@ -10,6 +10,7 @@ import type {
   SuccessResponse,
   User,
 } from '@/lib/api/types';
+import { isRateLimitError } from '@/lib/api/errors';
 import { fetchJson, handleMutationError } from './utils';
 
 export const queryKeys = {
@@ -28,7 +29,10 @@ export function useMe() {
   });
 }
 
-export function useUsers(params: { page: number; limit: number; search?: string }) {
+export function useUsers(
+  params: { page: number; limit: number; search?: string },
+  options?: { enabled?: boolean },
+) {
   const searchParams = new URLSearchParams({
     page: String(params.page),
     limit: String(params.limit),
@@ -38,6 +42,12 @@ export function useUsers(params: { page: number; limit: number; search?: string 
   return useQuery({
     queryKey: queryKeys.users(params),
     queryFn: () => fetchJson<PaginatedUsers>(`/api/proxy/users?${searchParams}`),
+    enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
+    retry: (failureCount, error) => {
+      if (isRateLimitError(error)) return false;
+      return failureCount < 1;
+    },
   });
 }
 
