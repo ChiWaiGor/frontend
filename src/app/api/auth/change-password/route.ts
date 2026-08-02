@@ -31,10 +31,7 @@ export async function POST(request: Request) {
       );
     }
 
-    await changePasswordWithCredentials(
-      parsed.data.currentPassword,
-      parsed.data.newPassword,
-    );
+    await changePasswordWithCredentials(parsed.data.currentPassword, parsed.data.newPassword);
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     return toErrorResponse(error);

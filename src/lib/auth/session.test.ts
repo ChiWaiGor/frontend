@@ -15,7 +15,11 @@ vi.mock('next/headers', () => ({
   }),
 }));
 
-import { refreshTokens, registerWithCredentials, changePasswordWithCredentials } from '@/lib/auth/session';
+import {
+  refreshTokens,
+  registerWithCredentials,
+  changePasswordWithCredentials,
+} from '@/lib/auth/session';
 import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from '@/lib/auth/constants';
 
 describe('changePasswordWithCredentials', () => {
@@ -41,9 +45,9 @@ describe('changePasswordWithCredentials', () => {
       }),
     );
 
-    await expect(
-      changePasswordWithCredentials('Password1', 'Password2'),
-    ).resolves.toEqual({ success: true });
+    await expect(changePasswordWithCredentials('Password1', 'Password2')).resolves.toEqual({
+      success: true,
+    });
     expect(cookieStore.has(ACCESS_TOKEN_COOKIE)).toBe(false);
     expect(cookieStore.has(REFRESH_TOKEN_COOKIE)).toBe(false);
   });
